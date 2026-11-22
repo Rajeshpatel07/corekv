@@ -4,25 +4,25 @@
 
 <h1 align="center">CoreKV</h1>
 
-<p align="center">A lightweight, high-performance in-memory key-value store written in C++20, speaking the Redis wire protocol</p>
+<p align="center">A multi-threaded, in-memory key-value store written in C++20, speaking the Redis wire protocol</p>
 
 ---
 
 ## About
 
-CoreKV is an in-memory key-value store that speaks the [RESP](https://redis.io/docs/latest/develop/reference/protocol-spec/)
+CoreKV is a multi-threaded, in-memory key-value store that speaks the [RESP](https://redis.io/docs/latest/develop/reference/protocol-spec/)
 (Redis Serialization Protocol) wire format, so it can be driven by `redis-cli` or
 any standard Redis client library.
 
 It is written from scratch in C++20 on top of `epoll`, with no external
-dependencies beyond the C++ standard library. The server is single threaded
-and fully event driven, so it never blocks on a client.
+dependencies beyond the C++ standard library. It runs one fully event-driven
+event loop per CPU core, so no worker blocks on a client.
 
-> **Status:** work in progress. Networking, RESP2 request parsing, pipelining,
-> the string command set (`PING`, `SET`, `MSET`, `GET`, `DEL`, `RENAME`,
-> `INCR`, `DECR`, `MGET`, `EXISTS`), and the sharded in-memory hash map are
-> implemented. Persistence, expiration, and the remaining Redis data types are
-> not — see [Roadmap](#roadmap).
+> **Status:** work in progress. Multi-threaded epoll workers, RESP2 request
+> parsing, pipelining, the string command set (`PING`, `SET`, `MSET`, `GET`,
+> `DEL`, `RENAME`, `INCR`, `DECR`, `MGET`, `EXISTS`), and the sharded
+> in-memory hash map are implemented. Persistence, expiration, and the
+> remaining Redis data types are not — see [Roadmap](#roadmap).
 
 ---
 
@@ -174,11 +174,24 @@ are opaque byte strings.
   input, and keep the connection open.
 - `std::from_chars` for numeric parsing in the protocol and in `INCR`/`DECR`.
 
+**Concurrency**
+
+- One `epoll` event loop per CPU core. Workers share the listening port through
+  `SO_REUSEPORT`.
+- A client stays on the event loop that accepted it; connections are never
+  shared between workers.
+- **Sharded keyspace**: a 64-bit FNV-1a hash distributes keys across shards,
+  and every shard has its own `std::mutex`.
+- Single-key commands lock one shard. Multi-key commands lock every touched
+  shard in ascending order, complete the whole operation, then release the
+  locks before encoding the reply.
+- Database operations return copied values. No `Entry *` escapes a locked
+  region.
+
 **Storage**
 
 - Intrusive hash map with **incremental rehashing**: migration is capped per
   insert, so a large resize never stalls the event loop.
-- **Sharded** keyspace: a 64-bit FNV-1a hash distributes keys across shards.
 - Keys and values are stored as `std::string`; every value is an opaque byte
   string, with no variant or type tag in the storage layer.
 - `DEL` detaches a key from the hash table before freeing its entry.
@@ -190,7 +203,7 @@ are opaque byte strings.
 
 ```text
 src/
-├── command/    command dispatch and per-command handlers
+├── command/    command dispatch, handlers, and shared helpers
 ├── db/         intrusive hash map, sharded database, FNV-1a hashing
 ├── net/        RAII socket, listener, and epoll wrappers
 ├── parser/     RESP decoding/encoding and connection I/O
@@ -214,8 +227,12 @@ src/
 - Incomplete input is never a protocol error. Only genuinely malformed frames
   are; those clear the buffered input and reply with a protocol error without
   closing the connection.
-- The server runs on one thread. Per-shard locking is deferred until
-  multi-threaded workers are added.
+- The server is multi-threaded: one event loop per worker thread. A client
+  stays on the loop that accepted it; the sharded database is the only shared
+  mutable state.
+- Every database operation holds the shard lock or locks covering all keys it
+  touches. Multi-key commands acquire unique shards in ascending order to avoid
+  deadlock, then release the locks before encoding the reply.
 
 ---
 
@@ -228,7 +245,7 @@ src/
 - **Replication**: `PSYNC` and the replication stream.
 - **Transactions**: `MULTI`/`EXEC`/`DISCARD`/`WATCH`.
 - **RESP3**: `HELLO` negotiation, map replies, push semantics.
-- **Multi-threading**: per-shard locking.
+- **Shutdown**: signal handling and a clean worker stop path.
 
 ---
 
