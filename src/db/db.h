@@ -1,26 +1,43 @@
 #pragma once
 
 #include "db/hashtable.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace corekv::db {
 
-constexpr uint64_t kFnvPrime64 = 1099511628211ULL;
-constexpr uint64_t kFnvOffsetBasis64 = 14695981039346656037ULL;
+constexpr std::uint64_t kFnvPrime64 = 1099511628211ULL;
+constexpr std::uint64_t kFnvOffsetBasis64 = 14695981039346656037ULL;
 
-[[nodiscard]] inline uint64_t fnv1a_hash(const uint8_t *data, size_t len) {
-  uint64_t h = kFnvOffsetBasis64;
-  const auto *bytes = static_cast<const unsigned char *>(data);
+[[nodiscard]] inline std::uint64_t hash_key(std::string_view key) noexcept {
+  std::uint64_t hash = kFnvOffsetBasis64;
 
-  for (size_t i = 0; i < len; ++i) {
-    h ^= bytes[i];
-    h *= kFnvPrime64;
+  for (const char byte : key) {
+    hash ^= static_cast<std::uint8_t>(byte);
+    hash *= kFnvPrime64;
   }
-  return h;
+  return hash;
 }
 
-// NOTE: Single threaded Sharding DB now. When multi-threading workers are
-// implemented mutexs and locks will be added
+struct Shard {
+  std::mutex mutex;
+  HashMap map;
+};
+
+enum class IncrStatus { ok, invalid, overflow };
+
+struct IncrResult {
+  IncrStatus status;
+  std::int64_t value{};
+};
+
 class Database {
 public:
   Database();
@@ -30,14 +47,30 @@ public:
   Database &operator=(Database &&) = delete;
   ~Database() = default;
 
-  [[nodiscard]] HashNode *lookup(HashNode *node);
-  void insert(HashNode *node);
-  [[nodiscard]] HashNode *remove(HashNode *node);
+  [[nodiscard]] std::optional<std::string> get(std::string_view key);
+  void set(std::string_view key, std::string_view value);
+  [[nodiscard]] std::int64_t del(std::span<const std::string> keys);
+  [[nodiscard]] IncrResult incr(std::string_view key, std::int64_t by);
+  [[nodiscard]] std::vector<std::optional<std::string>>
+  mget(std::span<const std::string> keys);
+  [[nodiscard]] std::int64_t exists(std::span<const std::string> keys);
+  [[nodiscard]] bool rename(std::string_view old_key, std::string_view new_key);
+  void mset(std::span<const std::string> key_values);
 
 private:
-  std::vector<HashMap> shards;
+  struct KeyInfo {
+    std::string_view name;
+    std::uint64_t hash;
+    std::size_t shard;
+  };
 
-  [[nodiscard]] uint64_t calculate_shard(const HashNode *node) const noexcept;
+  std::vector<Shard> shards;
+
+  [[nodiscard]] KeyInfo make_key(std::string_view name) const noexcept;
+  [[nodiscard]] Entry *find(const KeyInfo &key);
+  void insert(const KeyInfo &key, std::string_view value);
+  [[nodiscard]] std::vector<std::unique_lock<std::mutex>>
+  lock_keys(std::span<const KeyInfo> keys);
 };
 
 extern Database database;

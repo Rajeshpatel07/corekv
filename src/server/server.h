@@ -4,19 +4,23 @@
 #include "net/socket.h"
 
 #include <memory>
+#include <thread>
+#include <vector>
 
 namespace corekv::server {
 
-class Server {
+class EventLoop {
 public:
-  Server() = default;
-  ~Server() = default;
+  EventLoop() = default;
+  ~EventLoop() = default;
 
-  Server(const Server &) = delete;
-  Server &operator=(const Server &) = delete;
+  EventLoop(const EventLoop &) = delete;
+  EventLoop &operator=(const EventLoop &) = delete;
 
-  Server(Server &&) = delete;
-  Server &operator=(Server &&) = delete;
+  EventLoop(EventLoop &&) = delete;
+  EventLoop &operator=(EventLoop &&) = delete;
+
+  void operator()();
 
   void run();
 
@@ -28,6 +32,23 @@ private:
 
   net::Epoll epoll_;
   net::TcpListener listener_;
+};
+
+class Server {
+public:
+  Server() = default;
+  ~Server();
+
+  Server(const Server &) = delete;
+  Server &operator=(const Server &) = delete;
+
+  Server(Server &&) = delete;
+  Server &operator=(Server &&) = delete;
+
+  void run();
+
+private:
+  std::vector<std::thread> workers;
 };
 
 } // namespace corekv::server

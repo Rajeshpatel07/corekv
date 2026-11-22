@@ -73,6 +73,13 @@ void TcpListener::open() {
                             "Failed to set SO_KEEPALIVE");
   }
 
+  int reuse_port = 1;
+  if (::setsockopt(socket_.fd(), SOL_SOCKET, SO_REUSEPORT, &reuse_port,
+                   sizeof(reuse_port))) {
+    throw std::system_error(errno, std::generic_category(),
+                            "Failed to set SO_REUSEPORT");
+  }
+
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_port = htons(kDefaultTcpPort);

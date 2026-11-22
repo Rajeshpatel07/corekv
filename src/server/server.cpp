@@ -1,9 +1,11 @@
 #include "server/server.h"
 #include "parser/parser.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -22,10 +24,10 @@ constexpr std::size_t kMaxEvents = 64;
 
 } // namespace
 
-void Server::run() {
-  epoll_.add(listener_.fd(), make_event(EPOLLIN, &listener_));
+void EventLoop::operator()() { run(); }
 
-  std::clog << "Server listening on port " << net::kDefaultTcpPort << '\n';
+void EventLoop::run() {
+  epoll_.add(listener_.fd(), make_event(EPOLLIN, &listener_));
 
   std::array<epoll_event, kMaxEvents> events{};
   while (true) {
@@ -39,25 +41,25 @@ void Server::run() {
   }
 }
 
-void Server::accept_clients() {
+void EventLoop::accept_clients() {
   while (auto client = listener_.try_accept()) {
     register_client(std::move(client));
   }
 }
 
-void Server::register_client(std::unique_ptr<net::ClientObject> client) {
+void EventLoop::register_client(std::unique_ptr<net::ClientObject> client) {
   net::ClientObject *raw = client.get();
   epoll_.add(raw->socket.fd(), make_event(EPOLLIN, raw));
   std::ignore = client.release();
 }
 
-void Server::disconnect_client(net::ClientObject &client) {
+void EventLoop::disconnect_client(net::ClientObject &client) {
   const int fd = client.socket.fd();
   std::unique_ptr<net::ClientObject> owner{&client};
   epoll_.remove(fd);
 }
 
-void Server::handle_client_event(epoll_event event) {
+void EventLoop::handle_client_event(epoll_event event) {
   auto *client = static_cast<net::ClientObject *>(event.data.ptr);
 
   if ((event.events & (EPOLLERR | EPOLLHUP)) != 0) {
@@ -93,6 +95,26 @@ void Server::handle_client_event(epoll_event event) {
       break;
     }
   }
+}
+
+Server::~Server() {
+  for (auto &it : workers) {
+    if (it.joinable()) {
+      it.join();
+    }
+  }
+}
+
+void Server::run() {
+
+  size_t no_of_workers{
+      std::max<size_t>(1, std::thread::hardware_concurrency())};
+  for (size_t i = 0; i < no_of_workers; i++) {
+    auto wkr = std::make_unique<EventLoop>();
+    workers.emplace_back([eloop = std::move(wkr)] { eloop->run(); });
+  }
+
+  std::cout << "Server listening on port " << 8080 << " with 6 workers\n";
 }
 
 } // namespace corekv::server
