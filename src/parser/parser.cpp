@@ -9,6 +9,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <span>
 #include <string>
 #include <sys/socket.h>
 #include <system_error>
@@ -16,7 +17,12 @@
 namespace corekv::parser {
 namespace {
 
-constexpr std::size_t kReadChunkSize = 1024;
+constexpr std::size_t kReadChunkSize = 4096; // 4 KiB read buffer
+
+void append_to_buffer(std::span<const std::uint8_t> src,
+                      std::vector<std::uint8_t> &dst) {
+  dst.insert(dst.end(), src.begin(), src.end());
+}
 
 void compact_read_buffer(net::ClientObject &client) {
   if (client.read_offset == 0) {
@@ -36,14 +42,6 @@ void compact_read_buffer(net::ClientObject &client) {
 
 } // namespace
 
-void append_to_buffer(const uint8_t *src, std::vector<uint8_t> &dist,
-                      const uint64_t size) {
-  if (size == 0) {
-    return;
-  }
-  dist.insert(dist.end(), src, src + size);
-}
-
 void read_from_buffer(const std::vector<uint8_t> &src, uint8_t *dist,
                       std::size_t size, std::size_t &read_offset) {
   if (read_offset > src.size() || size > src.size() - read_offset) {
@@ -57,7 +55,7 @@ void read_from_buffer(const std::vector<uint8_t> &src, uint8_t *dist,
 }
 
 IoResult read_from_client(net::ClientObject &client) {
-  std::array<char, kReadChunkSize> buffer{};
+  std::array<std::uint8_t, kReadChunkSize> buffer;
   bool received_any_data = false;
 
   while (true) {
@@ -80,8 +78,9 @@ IoResult read_from_client(net::ClientObject &client) {
       return IoResult::closed;
     }
 
-    append_to_buffer(reinterpret_cast<const uint8_t *>(buffer.data()),
-                     client.read_buffer, static_cast<uint64_t>(received));
+    append_to_buffer(std::span<const std::uint8_t>{buffer}.first(
+                         static_cast<std::size_t>(received)),
+                     client.read_buffer);
     received_any_data = true;
   }
 
@@ -117,8 +116,8 @@ void parser_handler(net::ClientObject &client) {
       std::clog << "RESP decode error: " << error.what() << '\n';
       client.read_buffer.clear();
       client.read_offset = 0;
-      RESP::encode_simple_error(client, std::string{"ERR Protocol error: "} +
-                                            error.what());
+      RESP::encode_simple_error(client, "ERR Protocol error: " +
+                                            std::string(error.what()));
       return;
     }
   }
