@@ -1,16 +1,57 @@
 #include "resp.h"
 #include "net/socket.h"
 #include "parser/parser.h"
+#include <array>
 #include <charconv>
-#include <cstring>
-#include <netinet/in.h>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace corekv::RESP {
 namespace {
+
+using namespace std::string_view_literals;
+
+constexpr std::size_t kNumberBufferSize = 32;
+
+void append_bytes(std::vector<std::uint8_t> &dst, std::string_view bytes) {
+  dst.insert(dst.end(), bytes.begin(), bytes.end());
+}
+
+// Appends every part to `dst` in order, reserving capacity once for the whole
+// sequence. Each part must be convertible to std::string_view.
+//
+// Example:
+//   append(dst, "$"sv, length, "\r\n"sv, data, "\r\n"sv);
+// reserves enough space for all parts, then appends:
+//   $<length>\r\n<data>\r\n
+template <typename... Parts>
+void append(std::vector<std::uint8_t> &dst, Parts... parts) {
+  static_assert(sizeof...(Parts) > 0, "append() requires at least one part");
+
+  // Fold expression: sum the byte lengths of all parts.
+  const std::size_t total = (std::string_view{parts}.size() + ...);
+
+  // Reserve once so the appends below do not reallocate.
+  dst.reserve(dst.size() + total);
+
+  // Comma fold: append each part left to right.
+  (append_bytes(dst, std::string_view{parts}), ...);
+}
+
+template <typename Integer>
+[[nodiscard]] std::string_view
+format_number(Integer value, std::array<char, kNumberBufferSize> &buffer) {
+  const auto [end, error] =
+      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+  if (error != std::errc{}) {
+    throw std::logic_error{"failed to format integer"};
+  }
+  return {buffer.data(), static_cast<std::size_t>(end - buffer.data())};
+}
 
 template <typename Integer>
 [[nodiscard]] Integer parse_number(std::string_view text, const char *what) {
@@ -133,10 +174,9 @@ DataBuffer decode_array(net::ClientObject &client) {
 
 void encode_array(net::ClientObject &client,
                   const std::vector<std::optional<std::string>> &values) {
-
-  std::string prefix{"*" + std::to_string(values.size()) + "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(prefix.data()),
-                           client.write_buffer, prefix.size());
+  std::array<char, kNumberBufferSize> count{};
+  append(client.write_buffer, "*"sv, format_number(values.size(), count),
+         "\r\n"sv);
 
   for (const auto &value : values) {
     if (value.has_value()) {
@@ -147,42 +187,33 @@ void encode_array(net::ClientObject &client,
   }
 }
 
-void encode_simple_string(net::ClientObject &client, const std::string &data) {
-  std::string str{"+" + data + "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+void encode_simple_string(net::ClientObject &client, std::string_view data) {
+  append(client.write_buffer, "+"sv, data, "\r\n"sv);
 }
 
-void encode_bulk_string(net::ClientObject &client, const std::string &data) {
-  std::string str{"$" + std::to_string(data.size()) + "\r\n" + data + "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+void encode_bulk_string(net::ClientObject &client, std::string_view data) {
+  std::array<char, kNumberBufferSize> length{};
+  append(client.write_buffer, "$"sv, format_number(data.size(), length),
+         "\r\n"sv, data, "\r\n"sv);
 }
 
 void encode_null_bulk_string(net::ClientObject &client) {
-  std::string str{"$-1\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+  append(client.write_buffer, "$-1\r\n"sv);
 }
 
 void encode_integer(net::ClientObject &client, int64_t num) {
-  std::string str{":" + std::to_string(num) + "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+  std::array<char, kNumberBufferSize> digits{};
+  append(client.write_buffer, ":"sv, format_number(num, digits), "\r\n"sv);
 }
 
-void encode_simple_error(net::ClientObject &client,
-                         const std::string &message) {
-  std::string str{"-" + message + "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+void encode_simple_error(net::ClientObject &client, std::string_view message) {
+  append(client.write_buffer, "-"sv, message, "\r\n"sv);
 }
 
-void encode_bulk_error(net::ClientObject &client, const std::string &message) {
-  std::string str{"!" + std::to_string(message.size()) + "\r\n" + message +
-                  "\r\n"};
-  parser::append_to_buffer(reinterpret_cast<uint8_t *>(str.data()),
-                           client.write_buffer, str.size());
+void encode_bulk_error(net::ClientObject &client, std::string_view message) {
+  std::array<char, kNumberBufferSize> length{};
+  append(client.write_buffer, "!"sv, format_number(message.size(), length),
+         "\r\n"sv, message, "\r\n"sv);
 }
 
 } // namespace corekv::RESP
