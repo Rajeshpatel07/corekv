@@ -24,10 +24,14 @@ args_after_command(const RESP::DataBuffer &args) {
   return std::span<const std::string>{args}.subspan(1);
 }
 
+[[nodiscard]] std::span<std::string>
+args_after_command(RESP::DataBuffer &args) {
+  return std::span<std::string>{args}.subspan(1);
+}
+
 void encode_wrong_arity(net::ClientObject &client, std::string_view command) {
-  const std::string message = "ERR wrong number of arguments for '" +
-                              std::string{command} + "' command";
-  RESP::encode_simple_error(client, message);
+  RESP::encode_simple_error(client, "ERR wrong number of arguments for '" +
+                                        std::string{command} + "' command");
 }
 
 void handle_increment(net::ClientObject &client, const RESP::DataBuffer &args,

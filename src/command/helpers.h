@@ -16,6 +16,8 @@ namespace corekv::executor {
 [[nodiscard]] std::span<const std::string>
 args_after_command(const RESP::DataBuffer &args);
 
+[[nodiscard]] std::span<std::string> args_after_command(RESP::DataBuffer &args);
+
 void encode_wrong_arity(net::ClientObject &client, std::string_view command);
 
 // Shared implementation for INCR and DECR.

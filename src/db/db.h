@@ -48,14 +48,17 @@ public:
   ~Database() = default;
 
   [[nodiscard]] std::optional<std::string> get(std::string_view key);
-  void set(std::string_view key, std::string_view value);
+  // Takes ownership of `value`, allowing callers to move decoded arguments.
+  void set(std::string_view key, std::string value);
   [[nodiscard]] std::int64_t del(std::span<const std::string> keys);
   [[nodiscard]] IncrResult incr(std::string_view key, std::int64_t by);
+  // Returns owned values: shard locks are released before the reply is encoded.
   [[nodiscard]] std::vector<std::optional<std::string>>
   mget(std::span<const std::string> keys);
   [[nodiscard]] std::int64_t exists(std::span<const std::string> keys);
   [[nodiscard]] bool rename(std::string_view old_key, std::string_view new_key);
-  void mset(std::span<const std::string> key_values);
+  // Consumes the values in `key_values`; keys are copied into the database.
+  void mset(std::span<std::string> key_values);
 
 private:
   struct KeyInfo {
@@ -68,7 +71,7 @@ private:
 
   [[nodiscard]] KeyInfo make_key(std::string_view name) const noexcept;
   [[nodiscard]] Entry *find(const KeyInfo &key);
-  void insert(const KeyInfo &key, std::string_view value);
+  void insert(const KeyInfo &key, std::string value);
   [[nodiscard]] std::vector<std::unique_lock<std::mutex>>
   lock_keys(std::span<const KeyInfo> keys);
 };

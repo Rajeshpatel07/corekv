@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace corekv::executor {
 namespace {
@@ -23,20 +24,20 @@ void handle_get(net::ClientObject &client, const RESP::DataBuffer &args) {
   }
 
   const std::optional<std::string> value = db::database.get(args[1]);
-  if (!value) {
+  if (!value.has_value()) {
     RESP::encode_null_bulk_string(client);
     return;
   }
-  RESP::encode_bulk_string(client, *value);
+  RESP::encode_bulk_string(client, value.value());
 }
 
-void handle_set(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_set(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() != 3) {
     encode_wrong_arity(client, "set");
     return;
   }
 
-  db::database.set(args[1], args[2]);
+  db::database.set(args[1], std::move(args[2]));
   RESP::encode_simple_string(client, "OK");
 }
 
@@ -88,7 +89,7 @@ void handle_rename(net::ClientObject &client, const RESP::DataBuffer &args) {
   }
 }
 
-void handle_mset(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_mset(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() < 3 || args.size() % 2 == 0) {
     encode_wrong_arity(client, "mset");
     return;
@@ -100,7 +101,7 @@ void handle_mset(net::ClientObject &client, const RESP::DataBuffer &args) {
 
 } // namespace
 
-void execute_command(net::ClientObject &client, const RESP::DataBuffer &args) {
+void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.empty()) {
     RESP::encode_simple_error(client, "ERR empty command");
     return;

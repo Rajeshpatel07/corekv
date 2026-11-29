@@ -9,6 +9,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace corekv::db {
@@ -80,10 +81,10 @@ Database::make_key(std::string_view name) const noexcept {
   return node == nullptr ? nullptr : CONTAINER_OF(node, Entry, node);
 }
 
-void Database::insert(const KeyInfo &key, std::string_view value) {
+void Database::insert(const KeyInfo &key, std::string value) {
   auto entry = std::make_unique<Entry>();
   entry->key = key.name;
-  entry->val = value;
+  entry->val = std::move(value);
   entry->node.h_code = key.hash;
   shards[key.shard].map.insert(&entry->node);
   static_cast<void>(entry.release());
@@ -122,16 +123,16 @@ Database::lock_keys(std::span<const KeyInfo> keys) {
   return entry->val;
 }
 
-void Database::set(std::string_view key, std::string_view value) {
+void Database::set(std::string_view key, std::string value) {
   const KeyInfo info = make_key(key);
   const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
 
   Entry *entry = find(info);
   if (entry != nullptr) {
-    entry->val = value;
+    entry->val = std::move(value);
     return;
   }
-  insert(info, value);
+  insert(info, std::move(value));
 }
 
 [[nodiscard]] std::int64_t Database::del(std::span<const std::string> keys) {
@@ -245,7 +246,7 @@ Database::mget(std::span<const std::string> keys) {
   return true;
 }
 
-void Database::mset(std::span<const std::string> key_values) {
+void Database::mset(std::span<std::string> key_values) {
   std::vector<KeyInfo> keys;
   keys.reserve(key_values.size() / 2);
   for (std::size_t i = 0; i + 1 < key_values.size(); i += 2) {
@@ -256,13 +257,13 @@ void Database::mset(std::span<const std::string> key_values) {
 
   for (std::size_t i = 0; i + 1 < key_values.size(); i += 2) {
     const KeyInfo &key = keys[i / 2];
-    const std::string &value = key_values[i + 1];
+    std::string &value = key_values[i + 1];
 
     Entry *entry = find(key);
     if (entry != nullptr) {
-      entry->val = value;
+      entry->val = std::move(value);
     } else {
-      insert(key, value);
+      insert(key, std::move(value));
     }
   }
 }
