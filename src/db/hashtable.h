@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace corekv::db {
@@ -16,6 +18,13 @@ namespace corekv::db {
 constexpr size_t kMaxLoadFactor = 8;
 constexpr size_t kRehashingWork = 128;
 
+struct HashList {
+  std::deque<std::string> list;
+};
+
+using Value =
+    std::variant<std::monostate, std::string, std::unique_ptr<HashList>>;
+
 struct HashNode {
   HashNode *next{nullptr};
   uint64_t h_code{};
@@ -24,7 +33,7 @@ struct HashNode {
 struct Entry {
   HashNode node;
   std::string key;
-  std::string val;
+  Value val;
 };
 
 class HashTable {

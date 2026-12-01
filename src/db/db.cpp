@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -59,6 +60,10 @@ namespace {
 
   result = parsed + addend;
   return IncrStatus::ok;
+}
+
+const std::string *get_string(const Value &val) {
+  return std::get_if<std::string>(&val);
 }
 
 } // namespace
@@ -120,7 +125,14 @@ Database::lock_keys(std::span<const KeyInfo> keys) {
   if (entry == nullptr) {
     return std::nullopt;
   }
-  return entry->val;
+  const std::string *valueptr{get_string(entry->val)};
+
+  if (valueptr == nullptr) {
+    throw std::invalid_argument(
+        "WRONGTYPE Operation against a key holding the wrong kind of value");
+  }
+
+  return *valueptr;
 }
 
 void Database::set(std::string_view key, std::string value) {
@@ -169,8 +181,14 @@ void Database::set(std::string_view key, std::string value) {
     return {IncrStatus::ok, by};
   }
 
+  const std::string *valueptr{get_string(entry->val)};
+  if (valueptr == nullptr) {
+    throw std::invalid_argument(
+        "WRONGTYPE Operation against a key holding the wrong kind of value");
+  }
+
   std::int64_t value = 0;
-  const IncrStatus status = increment_int64(entry->val, by, value);
+  const IncrStatus status = increment_int64(*valueptr, by, value);
   if (status != IncrStatus::ok) {
     return {status, 0};
   }
@@ -195,8 +213,10 @@ Database::mget(std::span<const std::string> keys) {
     const Entry *entry = find(info);
     if (entry == nullptr) {
       values.emplace_back(std::nullopt);
+    } else if (const std::string *value = get_string(entry->val)) {
+      values.emplace_back(*value);
     } else {
-      values.emplace_back(entry->val);
+      values.emplace_back(std::nullopt);
     }
   }
   return values;

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -23,12 +24,16 @@ void handle_get(net::ClientObject &client, const RESP::DataBuffer &args) {
     return;
   }
 
-  const std::optional<std::string> value = db::database.get(args[1]);
-  if (!value.has_value()) {
-    RESP::encode_null_bulk_string(client);
-    return;
+  try {
+    const std::optional<std::string> value = db::database.get(args[1]);
+    if (!value.has_value()) {
+      RESP::encode_null_bulk_string(client);
+      return;
+    }
+    RESP::encode_bulk_string(client, value.value());
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
   }
-  RESP::encode_bulk_string(client, value.value());
 }
 
 void handle_set(net::ClientObject &client, RESP::DataBuffer &args) {
@@ -51,11 +56,19 @@ void handle_del(net::ClientObject &client, const RESP::DataBuffer &args) {
 }
 
 void handle_incr(net::ClientObject &client, const RESP::DataBuffer &args) {
-  handle_increment(client, args, "incr", 1);
+  try {
+    handle_increment(client, args, "incr", 1);
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
 }
 
 void handle_decr(net::ClientObject &client, const RESP::DataBuffer &args) {
-  handle_increment(client, args, "decr", -1);
+  try {
+    handle_increment(client, args, "decr", -1);
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
 }
 
 void handle_mget(net::ClientObject &client, const RESP::DataBuffer &args) {
