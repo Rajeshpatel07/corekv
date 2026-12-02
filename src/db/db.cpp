@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -15,6 +17,9 @@
 
 namespace corekv::db {
 namespace {
+
+constexpr const char *kWrongType =
+    "WRONGTYPE Operation against a key holding the wrong kind of value";
 
 [[nodiscard]] bool has_canonical_integer_syntax(std::string_view value) {
   if (value.empty()) {
@@ -66,6 +71,14 @@ const std::string *get_string(const Value &val) {
   return std::get_if<std::string>(&val);
 }
 
+HashList &require_list(Value &val) {
+  auto *slot = std::get_if<std::unique_ptr<HashList>>(&val);
+  if (slot == nullptr || !*slot) {
+    throw std::invalid_argument(kWrongType);
+  }
+  return *slot->get();
+}
+
 } // namespace
 
 Database::Database()
@@ -93,6 +106,15 @@ void Database::insert(const KeyInfo &key, std::string value) {
   entry->node.h_code = key.hash;
   shards[key.shard].map.insert(&entry->node);
   static_cast<void>(entry.release());
+}
+
+Entry *Database::insert_list(const KeyInfo &key) {
+  auto entry = std::make_unique<Entry>();
+  entry->key = key.name;
+  entry->val = std::make_unique<HashList>();
+  entry->node.h_code = key.hash;
+  shards[key.shard].map.insert(&entry->node);
+  return entry.release();
 }
 
 [[nodiscard]] std::vector<std::unique_lock<std::mutex>>
@@ -128,8 +150,7 @@ Database::lock_keys(std::span<const KeyInfo> keys) {
   const std::string *valueptr{get_string(entry->val)};
 
   if (valueptr == nullptr) {
-    throw std::invalid_argument(
-        "WRONGTYPE Operation against a key holding the wrong kind of value");
+    throw std::invalid_argument(kWrongType);
   }
 
   return *valueptr;
@@ -183,8 +204,7 @@ void Database::set(std::string_view key, std::string value) {
 
   const std::string *valueptr{get_string(entry->val)};
   if (valueptr == nullptr) {
-    throw std::invalid_argument(
-        "WRONGTYPE Operation against a key holding the wrong kind of value");
+    throw std::invalid_argument(kWrongType);
   }
 
   std::int64_t value = 0;
@@ -286,6 +306,202 @@ void Database::mset(std::span<std::string> key_values) {
       insert(key, std::move(value));
     }
   }
+}
+
+std::int64_t Database::lpush(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    entry = insert_list(info);
+  }
+
+  auto &list = require_list(entry->val).list;
+  list.insert(list.begin(), std::make_move_iterator(key_values.rbegin()),
+              std::make_move_iterator(key_values.rend() - 1));
+  return static_cast<std::int64_t>(list.size());
+}
+
+std::int64_t Database::rpush(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    entry = insert_list(info);
+  }
+
+  auto &list = require_list(entry->val).list;
+  list.insert(list.end(), std::make_move_iterator(key_values.begin() + 1),
+              std::make_move_iterator(key_values.end()));
+  return static_cast<std::int64_t>(list.size());
+}
+
+[[nodiscard]] std::vector<std::optional<std::string>>
+Database::lpop(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  std::vector<std::optional<std::string>> values;
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return values;
+  }
+
+  std::size_t len = 1;
+  if (key_values.size() > 1) {
+    len = parse_number<std::size_t>(
+        key_values[1], "ERR value is out of range, must be positive");
+  }
+  values.reserve(len);
+
+  auto &list = require_list(entry->val).list;
+  std::size_t popped = 0;
+  while (popped < len && !list.empty()) {
+    values.emplace_back(std::move(list.front()));
+    list.pop_front();
+    ++popped;
+  }
+
+  if (list.empty()) {
+    if (shards[info.shard].map.remove(&entry->node) != nullptr) {
+      delete entry;
+    }
+  }
+  return values;
+}
+
+[[nodiscard]] std::vector<std::optional<std::string>>
+Database::rpop(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  std::vector<std::optional<std::string>> values;
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return values;
+  }
+
+  std::size_t len = 1;
+  if (key_values.size() > 1) {
+    len = parse_number<std::size_t>(
+        key_values[1], "ERR value is out of range, must be positive");
+  }
+  values.reserve(len);
+
+  auto &list = require_list(entry->val).list;
+  std::size_t popped = 0;
+  while (popped < len && !list.empty()) {
+    values.emplace_back(std::move(list.back()));
+    list.pop_back();
+    ++popped;
+  }
+
+  if (list.empty()) {
+    if (shards[info.shard].map.remove(&entry->node) != nullptr) {
+      delete entry;
+    }
+  }
+  return values;
+}
+
+[[nodiscard]] std::int64_t Database::llen(std::string_view key) {
+  const KeyInfo info{make_key(key)};
+  std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return 0;
+  }
+
+  auto &list = require_list(entry->val).list;
+  return static_cast<std::int64_t>(list.size());
+}
+
+[[nodiscard]] std::optional<std::string>
+Database::lindex(std::string_view key, std::string_view index) {
+  const KeyInfo info{make_key(key)};
+  std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return std::nullopt;
+  }
+
+  const std::int64_t idx = parse_number<std::int64_t>(
+      index, "ERR value is not an integer or out of range");
+  const auto &list = require_list(entry->val).list;
+  const std::int64_t size = static_cast<std::int64_t>(list.size());
+  if (idx >= size || idx < -size) {
+    return std::nullopt;
+  }
+
+  const std::size_t resolved =
+      static_cast<std::size_t>(idx < 0 ? size + idx : idx);
+  return list[resolved];
+}
+
+void Database::lset(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    throw std::invalid_argument("ERR no such key");
+  }
+
+  auto &list = require_list(entry->val).list;
+  const std::int64_t idx = parse_number<std::int64_t>(
+      key_values[1], "ERR value is not an integer or out of range");
+  if (idx < 0 || idx >= static_cast<std::int64_t>(list.size())) {
+    throw std::invalid_argument("ERR index out of range");
+  }
+
+  list[static_cast<std::size_t>(idx)] = std::move(key_values[2]);
+}
+
+[[nodiscard]] std::vector<std::optional<std::string>>
+Database::lrange(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  std::vector<std::optional<std::string>> values;
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return values;
+  }
+
+  auto &list = require_list(entry->val).list;
+  const std::int64_t size = static_cast<std::int64_t>(list.size());
+
+  std::int64_t start = parse_number<std::int64_t>(
+      key_values[1], "ERR value is not an integer or out of range");
+  std::int64_t end = parse_number<std::int64_t>(
+      key_values[2], "ERR value is not an integer or out of range");
+
+  // Resolve negative offsets from the tail, clamping like Redis/Valkey.
+  if (end < 0) {
+    if (end < -size) {
+      return values;
+    }
+    end += size;
+  }
+  if (start < 0) {
+    start = (start < -size) ? 0 : size + start;
+  }
+  if (start > end || start >= size) {
+    return values;
+  }
+  if (end >= size) {
+    end = size - 1;
+  }
+
+  values.reserve(static_cast<std::size_t>(end - start + 1));
+  for (std::int64_t i = start; i <= end; ++i) {
+    values.emplace_back(list[static_cast<std::size_t>(i)]);
+  }
+  return values;
 }
 
 Database database;

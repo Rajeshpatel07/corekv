@@ -2,11 +2,13 @@
 
 #include "db/hashtable.h"
 
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,6 +27,18 @@ constexpr std::uint64_t kFnvOffsetBasis64 = 14695981039346656037ULL;
     hash *= kFnvPrime64;
   }
   return hash;
+}
+
+template <typename Integer>
+[[nodiscard]] Integer parse_number(std::string_view text, const char *what) {
+  Integer value{};
+  const char *first = text.data();
+  const char *last = first + text.size();
+  const auto [end, error] = std::from_chars(first, last, value);
+  if (error != std::errc{} || end != last) {
+    throw std::invalid_argument(what);
+  }
+  return value;
 }
 
 struct Shard {
@@ -61,6 +75,24 @@ public:
   // Consumes the values in `key_values`; keys are copied into the database.
   void mset(std::span<std::string> key_values);
 
+  // List commands consume the values in `key_values` (they are moved into
+  // storage). `key_values[0]` is the key; the rest are list elements.
+  // Push commands return the resulting list length.
+  [[nodiscard]] std::int64_t lpush(std::span<std::string> key_values);
+  [[nodiscard]] std::int64_t rpush(std::span<std::string> key_values);
+  // For pop commands, `key_values[1]` is an optional count (default 1).
+  [[nodiscard]] std::vector<std::optional<std::string>>
+  lpop(std::span<std::string> key_values);
+  [[nodiscard]] std::vector<std::optional<std::string>>
+  rpop(std::span<std::string> key_values);
+  [[nodiscard]] std::int64_t llen(std::string_view key);
+  [[nodiscard]] std::optional<std::string> lindex(std::string_view key,
+                                                  std::string_view index);
+  // Throws on a missing key, an out-of-range index, or a wrong-type value.
+  void lset(std::span<std::string> key_values);
+  [[nodiscard]] std::vector<std::optional<std::string>>
+  lrange(std::span<std::string> key_values);
+
 private:
   struct KeyInfo {
     std::string_view name;
@@ -73,6 +105,7 @@ private:
   [[nodiscard]] KeyInfo make_key(std::string_view name) const noexcept;
   [[nodiscard]] Entry *find(const KeyInfo &key);
   void insert(const KeyInfo &key, std::string value);
+  Entry *insert_list(const KeyInfo &key);
   [[nodiscard]] std::vector<std::unique_lock<std::mutex>>
   lock_keys(std::span<const KeyInfo> keys);
 };
