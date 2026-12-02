@@ -112,6 +112,141 @@ void handle_mset(net::ClientObject &client, RESP::DataBuffer &args) {
   RESP::encode_simple_string(client, "OK");
 }
 
+void handle_lpush(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() < 3) {
+    encode_wrong_arity(client, "lpush");
+    return;
+  }
+
+  try {
+    RESP::encode_integer(client, db::database.lpush(args_after_command(args)));
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_rpush(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() < 3) {
+    encode_wrong_arity(client, "rpush");
+    return;
+  }
+
+  try {
+    RESP::encode_integer(client, db::database.rpush(args_after_command(args)));
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_lpop(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() < 2 || args.size() > 3) {
+    encode_wrong_arity(client, "lpop");
+    return;
+  }
+
+  try {
+    const auto res = db::database.lpop(args_after_command(args));
+    if (args.size() == 2) {
+      if (res.empty() || !res.front().has_value()) {
+        RESP::encode_null_bulk_string(client);
+      } else {
+        RESP::encode_bulk_string(client, *res.front());
+      }
+      return;
+    }
+    RESP::encode_array(client, res);
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_rpop(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() < 2 || args.size() > 3) {
+    encode_wrong_arity(client, "rpop");
+    return;
+  }
+
+  try {
+    const auto res = db::database.rpop(args_after_command(args));
+    if (args.size() == 2) {
+      if (res.empty() || !res.front().has_value()) {
+        RESP::encode_null_bulk_string(client);
+      } else {
+        RESP::encode_bulk_string(client, *res.front());
+      }
+      return;
+    }
+    RESP::encode_array(client, res);
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_llen(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 2) {
+    encode_wrong_arity(client, "llen");
+    return;
+  }
+
+  try {
+    RESP::encode_integer(client, db::database.llen(args[1]));
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_lindex(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 3) {
+    encode_wrong_arity(client, "lindex");
+    return;
+  }
+  try {
+    const std::optional<std::string> value =
+        db::database.lindex(args[1], args[2]);
+
+    if (!value.has_value()) {
+      RESP::encode_null_bulk_string(client);
+      return;
+    }
+
+    RESP::encode_bulk_string(client, value.value());
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_lset(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 4) {
+    encode_wrong_arity(client, "lset");
+    return;
+  }
+
+  try {
+    db::database.lset(args_after_command(args));
+    RESP::encode_simple_string(client, "OK");
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_lrange(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 4) {
+    encode_wrong_arity(client, "lrange");
+    return;
+  }
+
+  try {
+    auto res = db::database.lrange(args_after_command(args));
+    if (res.empty()) {
+      RESP::encode_array(client, {});
+      return;
+    }
+    RESP::encode_array(client, res);
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
 } // namespace
 
 void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
@@ -141,6 +276,22 @@ void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
     handle_rename(client, args);
   } else if (equals_ignore_case(cmd, "mset")) {
     handle_mset(client, args);
+  } else if (equals_ignore_case(cmd, "lpush")) {
+    handle_lpush(client, args);
+  } else if (equals_ignore_case(cmd, "rpush")) {
+    handle_rpush(client, args);
+  } else if (equals_ignore_case(cmd, "lpop")) {
+    handle_lpop(client, args);
+  } else if (equals_ignore_case(cmd, "rpop")) {
+    handle_rpop(client, args);
+  } else if (equals_ignore_case(cmd, "llen")) {
+    handle_llen(client, args);
+  } else if (equals_ignore_case(cmd, "lset")) {
+    handle_lset(client, args);
+  } else if (equals_ignore_case(cmd, "lindex")) {
+    handle_lindex(client, args);
+  } else if (equals_ignore_case(cmd, "lrange")) {
+    handle_lrange(client, args);
   } else {
     RESP::encode_simple_error(client, "ERR unknown command '" + cmd + "'");
   }
