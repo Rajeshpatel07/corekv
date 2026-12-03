@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <iterator>
 #include <limits>
@@ -20,6 +21,15 @@ namespace {
 
 constexpr const char *kWrongType =
     "WRONGTYPE Operation against a key holding the wrong kind of value";
+
+[[nodiscard]] bool equals_ignore_case(std::string_view left,
+                                      std::string_view right) {
+  return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                    [](char a, char b) {
+                      return std::tolower(static_cast<unsigned char>(a)) ==
+                             std::tolower(static_cast<unsigned char>(b));
+                    });
+}
 
 [[nodiscard]] bool has_canonical_integer_syntax(std::string_view value) {
   if (value.empty()) {
@@ -502,6 +512,81 @@ Database::lrange(std::span<std::string> key_values) {
     values.emplace_back(list[static_cast<std::size_t>(i)]);
   }
   return values;
+}
+
+[[nodiscard]] std::int64_t Database::lrem(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return 0;
+  }
+
+  const std::int64_t count = parse_number<std::int64_t>(
+      key_values[1], "ERR value is not an integer or out of range");
+  const std::string &target = key_values[2];
+  auto &list = require_list(entry->val).list;
+
+  // A negative count removes from the tail; zero removes every match.
+  const std::int64_t limit = count == std::numeric_limits<std::int64_t>::min()
+                                 ? std::numeric_limits<std::int64_t>::max()
+                                 : (count < 0 ? -count : count);
+  std::int64_t removed = 0;
+
+  if (count < 0) {
+    for (std::int64_t i = static_cast<std::int64_t>(list.size()) - 1;
+         i >= 0 && removed < limit; --i) {
+      if (list[static_cast<std::size_t>(i)] == target) {
+        list.erase(list.begin() + i);
+        ++removed;
+      }
+    }
+  } else {
+    for (auto it = list.begin();
+         it != list.end() && (limit == 0 || removed < limit);) {
+      if (*it == target) {
+        it = list.erase(it);
+        ++removed;
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  if (list.empty()) {
+    if (shards[info.shard].map.remove(&entry->node) != nullptr) {
+      delete entry;
+    }
+  }
+  return removed;
+}
+
+[[nodiscard]] std::int64_t
+Database::linsert(std::span<std::string> key_values) {
+  const KeyInfo info{make_key(key_values[0])};
+  const std::lock_guard<std::mutex> lock{shards[info.shard].mutex};
+
+  Entry *entry = find(info);
+  if (entry == nullptr) {
+    return 0;
+  }
+
+  const std::string &direction = key_values[1];
+  const std::string &pivot = key_values[2];
+  auto &list = require_list(entry->val).list;
+
+  for (std::size_t i = 0; i < list.size(); ++i) {
+    if (list[i] != pivot) {
+      continue;
+    }
+    const std::size_t pos = equals_ignore_case(direction, "before") ? i : i + 1;
+    list.insert(list.begin() + static_cast<std::ptrdiff_t>(pos),
+                std::move(key_values[3]));
+    return static_cast<std::int64_t>(list.size());
+  }
+
+  return -1;
 }
 
 Database database;

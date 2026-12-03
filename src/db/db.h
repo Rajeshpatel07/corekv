@@ -92,6 +92,8 @@ public:
   void lset(std::span<std::string> key_values);
   [[nodiscard]] std::vector<std::optional<std::string>>
   lrange(std::span<std::string> key_values);
+  [[nodiscard]] std::int64_t lrem(std::span<std::string> key_values);
+  [[nodiscard]] std::int64_t linsert(std::span<std::string> key_values);
 
 private:
   struct KeyInfo {

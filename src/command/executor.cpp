@@ -247,6 +247,39 @@ void handle_lrange(net::ClientObject &client, RESP::DataBuffer &args) {
   }
 }
 
+void handle_lrem(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 4) {
+    encode_wrong_arity(client, "lrem");
+    return;
+  }
+
+  try {
+    RESP::encode_integer(client, db::database.lrem(args_after_command(args)));
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
+void handle_linsert(net::ClientObject &client, RESP::DataBuffer &args) {
+  if (args.size() != 5) {
+    encode_wrong_arity(client, "linsert");
+    return;
+  }
+
+  if (!equals_ignore_case(args[2], "before") &&
+      !equals_ignore_case(args[2], "after")) {
+    RESP::encode_simple_error(client, "ERR syntax error");
+    return;
+  }
+
+  try {
+    RESP::encode_integer(client,
+                         db::database.linsert(args_after_command(args)));
+  } catch (const std::invalid_argument &e) {
+    RESP::encode_simple_error(client, e.what());
+  }
+}
+
 } // namespace
 
 void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
@@ -292,6 +325,10 @@ void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
     handle_lindex(client, args);
   } else if (equals_ignore_case(cmd, "lrange")) {
     handle_lrange(client, args);
+  } else if (equals_ignore_case(cmd, "lrem")) {
+    handle_lrem(client, args);
+  } else if (equals_ignore_case(cmd, "linsert")) {
+    handle_linsert(client, args);
   } else {
     RESP::encode_simple_error(client, "ERR unknown command '" + cmd + "'");
   }
