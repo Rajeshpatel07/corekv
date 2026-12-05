@@ -16,6 +16,9 @@ namespace {
 using namespace std::string_view_literals;
 
 constexpr std::size_t kNumberBufferSize = 32;
+// Match Valkey/Redis: reject arrays with more than 1M elements before
+// reserving memory based on a length supplied by the network.
+constexpr int kMaxMultibulkLength = 1024 * 1024;
 
 void append_bytes(std::vector<std::uint8_t> &dst, std::string_view bytes) {
   dst.insert(dst.end(), bytes.begin(), bytes.end());
@@ -149,6 +152,9 @@ DataBuffer decode_array(net::ClientObject &client) {
       parse_number<int>(int_len, "RESP array length is not a valid number");
   if (length < 0) {
     throw ProtocolError("RESP array length cannot be negative");
+  }
+  if (length > kMaxMultibulkLength) {
+    throw ProtocolError{"invalid multibulk length"};
   }
   const size_t array_len = static_cast<size_t>(length);
 
