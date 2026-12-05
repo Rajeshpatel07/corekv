@@ -77,9 +77,8 @@ void EventLoop::handle_client_event(epoll_event event) {
       break;
     case parser::IoResult::closed:
       disconnect_client(*client);
-      break;
+      return;
     }
-    return;
   }
 
   if ((event.events & EPOLLOUT) != 0) {

@@ -101,11 +101,7 @@ Database::make_key(std::string_view name) const noexcept {
 }
 
 [[nodiscard]] Entry *Database::find(const KeyInfo &key) {
-  Entry probe;
-  probe.key = key.name;
-  probe.node.h_code = key.hash;
-
-  HashNode *node = shards[key.shard].map.lookup(&probe.node);
+  HashNode *node = shards[key.shard].map.lookup(key.name, key.hash);
   return node == nullptr ? nullptr : CONTAINER_OF(node, Entry, node);
 }
 

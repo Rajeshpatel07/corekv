@@ -39,18 +39,18 @@ void HashTable::insert(HashNode *node) {
   size_++;
 }
 
-[[nodiscard]] HashNode **HashTable::lookup(HashNode *node,
-                                           bool (*match_keys)(HashNode *l,
-                                                              HashNode *r)) {
+[[nodiscard]] HashNode **HashTable::lookup(std::string_view key,
+                                           std::uint64_t hash) {
   if (buckets.empty()) {
     return nullptr;
   }
 
-  uint64_t pos = node->h_code & mask();
+  uint64_t pos = hash & mask();
   HashNode **next = &buckets[pos];
 
   for (HashNode *cur{nullptr}; (cur = *next) != nullptr; next = &cur->next) {
-    if (cur->h_code == node->h_code && match_keys(node, cur)) {
+    Entry *entry = CONTAINER_OF(cur, Entry, node);
+    if (entry->node.h_code == hash && entry->key == key) {
       return next;
     }
   }
@@ -100,12 +100,6 @@ HashMap &HashMap::operator=(HashMap &&other) noexcept {
   return *this;
 }
 
-[[nodiscard]] bool HashMap::match_keys(HashNode *left, HashNode *right) {
-  Entry *l = CONTAINER_OF(left, Entry, node);
-  Entry *r = CONTAINER_OF(right, Entry, node);
-  return l->key == r->key;
-}
-
 void HashMap::trigger_rehash() {
   older_ = std::move(newer_);
   newer_.initialize((older_.mask() + 1) * 2);
@@ -139,10 +133,11 @@ void HashMap::rehash() {
   return newer_.size_ + older_.size_;
 }
 
-[[nodiscard]] HashNode *HashMap::lookup(HashNode *node) {
-  HashNode **from{newer_.lookup(node, match_keys)};
+[[nodiscard]] HashNode *HashMap::lookup(std::string_view key,
+                                        std::uint64_t hash) {
+  HashNode **from{newer_.lookup(key, hash)};
   if (!from) {
-    from = older_.lookup(node, match_keys);
+    from = older_.lookup(key, hash);
   }
 
   return from ? *from : nullptr;
@@ -165,11 +160,12 @@ void HashMap::insert(HashNode *node) {
 }
 
 HashNode *HashMap::remove(HashNode *node) {
-  if (HashNode **from = newer_.lookup(node, match_keys)) {
+  const Entry *entry = CONTAINER_OF(node, Entry, node);
+  if (HashNode **from = newer_.lookup(entry->key, entry->node.h_code)) {
     return newer_.detach(from);
   }
 
-  if (HashNode **from = older_.lookup(node, match_keys)) {
+  if (HashNode **from = older_.lookup(entry->key, entry->node.h_code)) {
     return older_.detach(from);
   }
 

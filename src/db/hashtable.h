@@ -5,6 +5,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace corekv::db {
 
 // NOTE: Move all of these into a constants.h file for single place to modify
 // everything.
-constexpr size_t kMaxLoadFactor = 8;
+constexpr size_t kMaxLoadFactor = 4;
 constexpr size_t kRehashingWork = 128;
 
 struct HashList {
@@ -51,8 +52,7 @@ public:
   [[nodiscard]] uint64_t mask() const noexcept;
   void initialize(uint64_t size);
   void insert(HashNode *node);
-  [[nodiscard]] HashNode **lookup(HashNode *node,
-                                  bool (*match_keys)(HashNode *l, HashNode *r));
+  [[nodiscard]] HashNode **lookup(std::string_view key, std::uint64_t hash);
   HashNode *detach(HashNode **from);
   void destroy();
 };
@@ -68,7 +68,7 @@ public:
 
   [[nodiscard]] uint64_t size() const noexcept;
 
-  [[nodiscard]] HashNode *lookup(HashNode *node);
+  [[nodiscard]] HashNode *lookup(std::string_view key, std::uint64_t hash);
   void insert(HashNode *node);
   // It's the caller responsibility to delete the memory
   [[nodiscard]] HashNode *remove(HashNode *node);
@@ -78,7 +78,6 @@ private:
   HashTable older_{};
   uint64_t migration_pos{0};
 
-  static bool match_keys(HashNode *left, HashNode *right);
   void trigger_rehash();
   // Move data from one HashTable to another
   void rehash();

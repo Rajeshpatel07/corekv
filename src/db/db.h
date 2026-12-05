@@ -26,6 +26,13 @@ constexpr std::uint64_t kFnvOffsetBasis64 = 14695981039346656037ULL;
     hash ^= static_cast<std::uint8_t>(byte);
     hash *= kFnvPrime64;
   }
+
+  // MurmurHash3 finalizer: improve avalanche so sequential keys spread evenly.
+  hash ^= hash >> 33;
+  hash *= 0xff51afd7ed558ccdULL;
+  hash ^= hash >> 33;
+  hash *= 0xc4ceb9fe1a85ec53ULL;
+  hash ^= hash >> 33;
   return hash;
 }
 
