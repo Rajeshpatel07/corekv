@@ -8,8 +8,6 @@
 
 namespace corekv::net {
 
-inline constexpr std::uint16_t kDefaultTcpPort = 8080;
-
 class Socket {
 public:
   Socket() noexcept = default;

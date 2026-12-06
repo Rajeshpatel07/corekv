@@ -28,6 +28,7 @@ function(corekv_enable_warnings target)
 endfunction()
 
 add_library(corekv_core STATIC
+  src/cli/cli.cpp
   src/command/executor.cpp
   src/command/helpers.cpp
   src/db/db.cpp

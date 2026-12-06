@@ -1,6 +1,7 @@
 #include "server/server.h"
+#include "config/config.h"
+#include "db/db.h"
 #include "parser/parser.h"
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -105,15 +106,16 @@ Server::~Server() {
 }
 
 void Server::run() {
+  db::init_db(config.shards);
 
-  size_t no_of_workers{
-      std::max<size_t>(1, std::thread::hardware_concurrency())};
-  for (size_t i = 0; i < no_of_workers; i++) {
+  for (std::uint16_t i = 0; i < config.threads; ++i) {
     auto wkr = std::make_unique<EventLoop>();
     workers.emplace_back([eloop = std::move(wkr)] { eloop->run(); });
   }
 
-  std::cout << "Server listening on port " << 8080 << " with 6 workers\n";
+  std::cout << "Server listening on port " << config.port << " with "
+            << config.threads << " workers\n"
+            << std::flush;
 }
 
 } // namespace corekv::server

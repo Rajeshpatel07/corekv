@@ -63,6 +63,8 @@ struct IncrResult {
 class Database {
 public:
   Database();
+  // Called by the server at startup with the configured shard count.
+  void init(std::uint16_t shard_count);
   Database(const Database &) = delete;
   Database &operator=(const Database &) = delete;
   Database(Database &&) = delete;
@@ -118,6 +120,9 @@ private:
   [[nodiscard]] std::vector<std::unique_lock<std::mutex>>
   lock_keys(std::span<const KeyInfo> keys);
 };
+
+// Initializes the global database before any server worker starts.
+void init_db(std::uint16_t shard_count);
 
 extern Database database;
 } // namespace corekv::db

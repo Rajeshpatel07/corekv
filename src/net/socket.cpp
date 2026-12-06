@@ -1,4 +1,5 @@
 #include "net/socket.h"
+#include "config/config.h"
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -82,7 +83,7 @@ void TcpListener::open() {
 
   sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_port = htons(kDefaultTcpPort);
+  address.sin_port = htons(config.port);
   address.sin_addr.s_addr = INADDR_ANY;
 
   if (::bind(socket_.fd(), reinterpret_cast<const sockaddr *>(&address),

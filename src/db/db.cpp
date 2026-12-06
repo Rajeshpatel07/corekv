@@ -12,7 +12,6 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -91,8 +90,16 @@ HashList &require_list(Value &val) {
 
 } // namespace
 
-Database::Database()
-    : shards(std::max<std::size_t>(1, std::thread::hardware_concurrency())) {}
+Database::Database() : shards(1) {}
+
+void Database::init(std::uint16_t shard_count) {
+  if (shard_count == 0) {
+    throw std::invalid_argument{"shard count must be positive"};
+  }
+  shards = std::vector<Shard>(shard_count);
+}
+
+void init_db(std::uint16_t shard_count) { database.init(shard_count); }
 
 [[nodiscard]] Database::KeyInfo
 Database::make_key(std::string_view name) const noexcept {
