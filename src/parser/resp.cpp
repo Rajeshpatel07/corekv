@@ -1,6 +1,7 @@
 #include "resp.h"
 #include "net/socket.h"
 #include "parser/parser.h"
+#include "utils/utils.h"
 #include <array>
 #include <charconv>
 #include <cstdint>
@@ -57,15 +58,12 @@ format_number(Integer value, std::array<char, kNumberBufferSize> &buffer) {
 }
 
 template <typename Integer>
-[[nodiscard]] Integer parse_number(std::string_view text, const char *what) {
-  Integer value{};
-  const char *first = text.data();
-  const char *last = first + text.size();
-  const auto [end, error] = std::from_chars(first, last, value);
-  if (error != std::errc{} || end != last) {
-    throw ProtocolError{what};
+[[nodiscard]] Integer parse_or_protocol(std::string_view text,
+                                        const char *what) {
+  if (const auto value = utils::try_parse_number<Integer>(text)) {
+    return *value;
   }
-  return value;
+  throw ProtocolError{what};
 }
 
 } // namespace
@@ -98,7 +96,7 @@ std::string decode_bulk_string(net::ClientObject &client) {
 
   client.read_offset += 2;
 
-  const int length = parse_number<int>(
+  const int length = parse_or_protocol<int>(
       int_len, "RESP bulk string length is not a valid number");
   if (length < 0) {
     throw ProtocolError("RESP bulk string length cannot be negative");
@@ -148,8 +146,8 @@ DataBuffer decode_array(net::ClientObject &client) {
 
   client.read_offset += 2;
 
-  const int length =
-      parse_number<int>(int_len, "RESP array length is not a valid number");
+  const int length = parse_or_protocol<int>(
+      int_len, "RESP array length is not a valid number");
   if (length < 0) {
     throw ProtocolError("RESP array length cannot be negative");
   }

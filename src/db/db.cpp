@@ -1,8 +1,8 @@
 #include "db/db.h"
+#include "utils/utils.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <iterator>
 #include <limits>
@@ -20,15 +20,6 @@ namespace {
 
 constexpr const char *kWrongType =
     "WRONGTYPE Operation against a key holding the wrong kind of value";
-
-[[nodiscard]] bool equals_ignore_case(std::string_view left,
-                                      std::string_view right) {
-  return std::equal(left.begin(), left.end(), right.begin(), right.end(),
-                    [](char a, char b) {
-                      return std::tolower(static_cast<unsigned char>(a)) ==
-                             std::tolower(static_cast<unsigned char>(b));
-                    });
-}
 
 [[nodiscard]] bool has_canonical_integer_syntax(std::string_view value) {
   if (value.empty()) {
@@ -364,7 +355,7 @@ Database::lpop(std::span<std::string> key_values) {
 
   std::size_t len = 1;
   if (key_values.size() > 1) {
-    len = parse_number<std::size_t>(
+    len = utils::parse_number<std::size_t>(
         key_values[1], "ERR value is out of range, must be positive");
   }
   values.reserve(len);
@@ -398,7 +389,7 @@ Database::rpop(std::span<std::string> key_values) {
 
   std::size_t len = 1;
   if (key_values.size() > 1) {
-    len = parse_number<std::size_t>(
+    len = utils::parse_number<std::size_t>(
         key_values[1], "ERR value is out of range, must be positive");
   }
   values.reserve(len);
@@ -442,7 +433,7 @@ Database::lindex(std::string_view key, std::string_view index) {
     return std::nullopt;
   }
 
-  const std::int64_t idx = parse_number<std::int64_t>(
+  const std::int64_t idx = utils::parse_number<std::int64_t>(
       index, "ERR value is not an integer or out of range");
   const auto &list = require_list(entry->val).list;
   const std::int64_t size = static_cast<std::int64_t>(list.size());
@@ -465,7 +456,7 @@ void Database::lset(std::span<std::string> key_values) {
   }
 
   auto &list = require_list(entry->val).list;
-  const std::int64_t idx = parse_number<std::int64_t>(
+  const std::int64_t idx = utils::parse_number<std::int64_t>(
       key_values[1], "ERR value is not an integer or out of range");
   if (idx < 0 || idx >= static_cast<std::int64_t>(list.size())) {
     throw std::invalid_argument("ERR index out of range");
@@ -488,9 +479,9 @@ Database::lrange(std::span<std::string> key_values) {
   auto &list = require_list(entry->val).list;
   const std::int64_t size = static_cast<std::int64_t>(list.size());
 
-  std::int64_t start = parse_number<std::int64_t>(
+  std::int64_t start = utils::parse_number<std::int64_t>(
       key_values[1], "ERR value is not an integer or out of range");
-  std::int64_t end = parse_number<std::int64_t>(
+  std::int64_t end = utils::parse_number<std::int64_t>(
       key_values[2], "ERR value is not an integer or out of range");
 
   // Resolve negative offsets from the tail, clamping like Redis/Valkey.
@@ -526,7 +517,7 @@ Database::lrange(std::span<std::string> key_values) {
     return 0;
   }
 
-  const std::int64_t count = parse_number<std::int64_t>(
+  const std::int64_t count = utils::parse_number<std::int64_t>(
       key_values[1], "ERR value is not an integer or out of range");
   const std::string &target = key_values[2];
   auto &list = require_list(entry->val).list;
@@ -583,7 +574,8 @@ Database::linsert(std::span<std::string> key_values) {
     if (list[i] != pivot) {
       continue;
     }
-    const std::size_t pos = equals_ignore_case(direction, "before") ? i : i + 1;
+    const std::size_t pos =
+        utils::equals_ignore_case(direction, "before") ? i : i + 1;
     list.insert(list.begin() + static_cast<std::ptrdiff_t>(pos),
                 std::move(key_values[3]));
     return static_cast<std::int64_t>(list.size());

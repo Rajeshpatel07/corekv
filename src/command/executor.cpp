@@ -5,20 +5,27 @@
 #include "net/socket.h"
 #include "parser/resp.h"
 
+#include "utils/utils.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace corekv::executor {
 namespace {
 
-void handle_ping(net::ClientObject &client) {
+void handle_ping(net::ClientObject &client, RESP::DataBuffer &) {
   RESP::encode_simple_string(client, "PONG");
 }
 
-void handle_get(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_get(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() != 2) {
     encode_wrong_arity(client, "get");
     return;
@@ -46,7 +53,7 @@ void handle_set(net::ClientObject &client, RESP::DataBuffer &args) {
   RESP::encode_simple_string(client, "OK");
 }
 
-void handle_del(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_del(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() < 2) {
     encode_wrong_arity(client, "del");
     return;
@@ -55,7 +62,7 @@ void handle_del(net::ClientObject &client, const RESP::DataBuffer &args) {
   RESP::encode_integer(client, db::database.del(args_after_command(args)));
 }
 
-void handle_incr(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_incr(net::ClientObject &client, RESP::DataBuffer &args) {
   try {
     handle_increment(client, args, "incr", 1);
   } catch (const std::invalid_argument &e) {
@@ -63,7 +70,7 @@ void handle_incr(net::ClientObject &client, const RESP::DataBuffer &args) {
   }
 }
 
-void handle_decr(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_decr(net::ClientObject &client, RESP::DataBuffer &args) {
   try {
     handle_increment(client, args, "decr", -1);
   } catch (const std::invalid_argument &e) {
@@ -71,7 +78,7 @@ void handle_decr(net::ClientObject &client, const RESP::DataBuffer &args) {
   }
 }
 
-void handle_mget(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_mget(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() < 2) {
     encode_wrong_arity(client, "mget");
     return;
@@ -80,7 +87,7 @@ void handle_mget(net::ClientObject &client, const RESP::DataBuffer &args) {
   RESP::encode_array(client, db::database.mget(args_after_command(args)));
 }
 
-void handle_exists(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_exists(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() < 2) {
     encode_wrong_arity(client, "exists");
     return;
@@ -89,7 +96,7 @@ void handle_exists(net::ClientObject &client, const RESP::DataBuffer &args) {
   RESP::encode_integer(client, db::database.exists(args_after_command(args)));
 }
 
-void handle_rename(net::ClientObject &client, const RESP::DataBuffer &args) {
+void handle_rename(net::ClientObject &client, RESP::DataBuffer &args) {
   if (args.size() != 3) {
     encode_wrong_arity(client, "rename");
     return;
@@ -266,8 +273,8 @@ void handle_linsert(net::ClientObject &client, RESP::DataBuffer &args) {
     return;
   }
 
-  if (!equals_ignore_case(args[2], "before") &&
-      !equals_ignore_case(args[2], "after")) {
+  if (!utils::equals_ignore_case(args[2], "before") &&
+      !utils::equals_ignore_case(args[2], "after")) {
     RESP::encode_simple_error(client, "ERR syntax error");
     return;
   }
@@ -280,6 +287,20 @@ void handle_linsert(net::ClientObject &client, RESP::DataBuffer &args) {
   }
 }
 
+using CommandHandler = void (*)(net::ClientObject &, RESP::DataBuffer &);
+
+const std::unordered_map<std::string_view, CommandHandler> commands{
+    {"ping", handle_ping},     {"get", handle_get},
+    {"set", handle_set},       {"del", handle_del},
+    {"incr", handle_incr},     {"decr", handle_decr},
+    {"mget", handle_mget},     {"exists", handle_exists},
+    {"rename", handle_rename}, {"mset", handle_mset},
+    {"lpush", handle_lpush},   {"rpush", handle_rpush},
+    {"lpop", handle_lpop},     {"rpop", handle_rpop},
+    {"llen", handle_llen},     {"lset", handle_lset},
+    {"lindex", handle_lindex}, {"lrange", handle_lrange},
+    {"lrem", handle_lrem},     {"linsert", handle_linsert}};
+
 } // namespace
 
 void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
@@ -289,48 +310,26 @@ void execute_command(net::ClientObject &client, RESP::DataBuffer &args) {
   }
 
   const std::string &cmd = args[0];
-  if (equals_ignore_case(cmd, "ping")) {
-    handle_ping(client);
-  } else if (equals_ignore_case(cmd, "get")) {
-    handle_get(client, args);
-  } else if (equals_ignore_case(cmd, "set")) {
-    handle_set(client, args);
-  } else if (equals_ignore_case(cmd, "del")) {
-    handle_del(client, args);
-  } else if (equals_ignore_case(cmd, "incr")) {
-    handle_incr(client, args);
-  } else if (equals_ignore_case(cmd, "decr")) {
-    handle_decr(client, args);
-  } else if (equals_ignore_case(cmd, "mget")) {
-    handle_mget(client, args);
-  } else if (equals_ignore_case(cmd, "exists")) {
-    handle_exists(client, args);
-  } else if (equals_ignore_case(cmd, "rename")) {
-    handle_rename(client, args);
-  } else if (equals_ignore_case(cmd, "mset")) {
-    handle_mset(client, args);
-  } else if (equals_ignore_case(cmd, "lpush")) {
-    handle_lpush(client, args);
-  } else if (equals_ignore_case(cmd, "rpush")) {
-    handle_rpush(client, args);
-  } else if (equals_ignore_case(cmd, "lpop")) {
-    handle_lpop(client, args);
-  } else if (equals_ignore_case(cmd, "rpop")) {
-    handle_rpop(client, args);
-  } else if (equals_ignore_case(cmd, "llen")) {
-    handle_llen(client, args);
-  } else if (equals_ignore_case(cmd, "lset")) {
-    handle_lset(client, args);
-  } else if (equals_ignore_case(cmd, "lindex")) {
-    handle_lindex(client, args);
-  } else if (equals_ignore_case(cmd, "lrange")) {
-    handle_lrange(client, args);
-  } else if (equals_ignore_case(cmd, "lrem")) {
-    handle_lrem(client, args);
-  } else if (equals_ignore_case(cmd, "linsert")) {
-    handle_linsert(client, args);
-  } else {
+  auto unknown = [&] {
     RESP::encode_simple_error(client, "ERR unknown command '" + cmd + "'");
+  };
+
+  constexpr std::size_t kMaxCommandLength = 32;
+  if (cmd.size() > kMaxCommandLength) {
+    unknown();
+    return;
+  }
+
+  std::array<char, kMaxCommandLength> lowered{};
+  std::transform(cmd.begin(), cmd.end(), lowered.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+
+  const std::string_view key{lowered.data(), cmd.size()};
+  if (auto it = commands.find(key); it != commands.end()) {
+    it->second(client, args);
+  } else {
+    unknown();
   }
 }
 

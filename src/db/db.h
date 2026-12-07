@@ -1,14 +1,13 @@
 #pragma once
 
 #include "db/hashtable.h"
+#include "utils/utils.h"
 
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -34,18 +33,6 @@ constexpr std::uint64_t kFnvOffsetBasis64 = 14695981039346656037ULL;
   hash *= 0xc4ceb9fe1a85ec53ULL;
   hash ^= hash >> 33;
   return hash;
-}
-
-template <typename Integer>
-[[nodiscard]] Integer parse_number(std::string_view text, const char *what) {
-  Integer value{};
-  const char *first = text.data();
-  const char *last = first + text.size();
-  const auto [end, error] = std::from_chars(first, last, value);
-  if (error != std::errc{} || end != last) {
-    throw std::invalid_argument(what);
-  }
-  return value;
 }
 
 struct Shard {
