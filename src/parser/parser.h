@@ -3,12 +3,8 @@
 #include "net/socket.h"
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
-#include <vector>
-
-namespace corekv::net {
-struct ClientObject;
-}
 
 namespace corekv::parser {
 
@@ -18,7 +14,7 @@ enum class IoResult : std::uint8_t {
   closed,
 };
 
-void read_from_buffer(const std::vector<uint8_t> &src, uint8_t *dist,
+void read_from_buffer(std::span<const std::uint8_t> src, uint8_t *dist,
                       std::size_t size, std::size_t &read_offset);
 
 void parser_handler(net::ClientObject &client);

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -38,7 +39,12 @@ struct ClientObject {
   ClientObject(ClientObject &&) = delete;
   ClientObject &operator=(ClientObject &&) = delete;
 
+  [[nodiscard]] std::span<const std::uint8_t> read_span() const noexcept {
+    return {read_buffer.data(), read_length};
+  }
+
   std::vector<std::uint8_t> read_buffer;
+  std::size_t read_length{0};
   std::vector<std::uint8_t> write_buffer;
   std::size_t read_offset{0};
   std::size_t write_offset{0};

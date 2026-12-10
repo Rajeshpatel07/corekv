@@ -2,14 +2,13 @@
 #include "command/executor.h"
 #include "net/socket.h"
 #include "parser/resp.h"
-#include <array>
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
 #include <iostream>
-#include <span>
 #include <string>
 #include <sys/socket.h>
 #include <system_error>
@@ -19,30 +18,25 @@ namespace {
 
 constexpr std::size_t kReadChunkSize = 4096; // 4 KiB read buffer
 
-void append_to_buffer(std::span<const std::uint8_t> src,
-                      std::vector<std::uint8_t> &dst) {
-  dst.insert(dst.end(), src.begin(), src.end());
-}
-
 void compact_read_buffer(net::ClientObject &client) {
   if (client.read_offset == 0) {
     return;
   }
 
-  if (client.read_offset >= client.read_buffer.size()) {
-    client.read_buffer.clear();
+  if (client.read_offset >= client.read_length) {
+    client.read_length = 0;
   } else {
-    client.read_buffer.erase(
-        client.read_buffer.begin(),
-        client.read_buffer.begin() +
-            static_cast<std::ptrdiff_t>(client.read_offset));
+    std::uint8_t *data = client.read_buffer.data();
+    const std::size_t remaining = client.read_length - client.read_offset;
+    std::memmove(data, data + client.read_offset, remaining);
+    client.read_length = remaining;
   }
   client.read_offset = 0;
 }
 
 } // namespace
 
-void read_from_buffer(const std::vector<uint8_t> &src, uint8_t *dist,
+void read_from_buffer(std::span<const std::uint8_t> src, uint8_t *dist,
                       std::size_t size, std::size_t &read_offset) {
   if (read_offset > src.size() || size > src.size() - read_offset) {
     throw RESP::IncompleteFrame{};
@@ -55,36 +49,44 @@ void read_from_buffer(const std::vector<uint8_t> &src, uint8_t *dist,
 }
 
 IoResult read_from_client(net::ClientObject &client) {
-  std::array<std::uint8_t, kReadChunkSize> buffer;
+  auto &buffer = client.read_buffer;
   bool received_any_data = false;
 
   while (true) {
-    const ssize_t received =
-        ::recv(client.socket.fd(), buffer.data(), buffer.size(), 0);
+    if (client.read_length == buffer.size()) {
+      const std::size_t min_cap = buffer.size() + kReadChunkSize;
+      const std::size_t grown_cap =
+          buffer.capacity() == 0 ? kReadChunkSize : buffer.capacity() * 2;
+      buffer.reserve(std::max(min_cap, grown_cap));
+      buffer.resize(buffer.capacity());
+    }
+
+    const std::size_t writable = buffer.size() - client.read_length;
+    const ssize_t received = ::recv(
+        client.socket.fd(), buffer.data() + client.read_length, writable, 0);
+
+    if (received > 0) {
+      client.read_length += static_cast<std::size_t>(received);
+      received_any_data = true;
+      continue;
+    }
 
     if (received == 0) {
       return IoResult::closed;
     }
 
-    if (received < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        break;
-      }
-
-      std::clog << "Client read error.\n";
-      return IoResult::closed;
+    if (errno == EINTR) {
+      continue;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      break;
     }
 
-    append_to_buffer(std::span<const std::uint8_t>{buffer}.first(
-                         static_cast<std::size_t>(received)),
-                     client.read_buffer);
-    received_any_data = true;
+    std::clog << "Client read error.\n";
+    return IoResult::closed;
   }
 
-  if (received_any_data && client.read_offset < client.read_buffer.size()) {
+  if (received_any_data && client.read_offset < client.read_length) {
     parser_handler(client);
   }
 
@@ -92,14 +94,14 @@ IoResult read_from_client(net::ClientObject &client) {
 }
 
 void parser_handler(net::ClientObject &client) {
-  while (client.read_offset < client.read_buffer.size()) {
+  while (client.read_offset < client.read_length) {
     const std::size_t frame_start = client.read_offset;
     const std::uint8_t type = client.read_buffer[frame_start];
 
     if (type != '*') {
       std::clog << "Unknown RESP type: " << static_cast<unsigned int>(type)
                 << '\n';
-      client.read_buffer.clear();
+      client.read_length = 0;
       client.read_offset = 0;
       RESP::encode_simple_error(client, "ERR unknown RESP type");
       return;
@@ -114,7 +116,7 @@ void parser_handler(net::ClientObject &client) {
       return;
     } catch (const std::exception &error) {
       std::clog << "RESP decode error: " << error.what() << '\n';
-      client.read_buffer.clear();
+      client.read_length = 0;
       client.read_offset = 0;
       RESP::encode_simple_error(client, "ERR Protocol error: " +
                                             std::string(error.what()));

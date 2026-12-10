@@ -17,8 +17,6 @@ namespace {
 using namespace std::string_view_literals;
 
 constexpr std::size_t kNumberBufferSize = 32;
-// Match Valkey/Redis: reject arrays with more than 1M elements before
-// reserving memory based on a length supplied by the network.
 constexpr int kMaxMultibulkLength = 1024 * 1024;
 
 void append_bytes(std::vector<std::uint8_t> &dst, std::string_view bytes) {
@@ -72,12 +70,12 @@ template <typename Integer>
 std::string decode_bulk_string(net::ClientObject &client) {
 
   client.read_offset += 1;
-  if (client.read_offset >= client.read_buffer.size()) {
+  if (client.read_offset >= client.read_length) {
     throw IncompleteFrame{};
   }
 
   size_t crlf_pos = std::string::npos;
-  for (size_t i = client.read_offset; i + 1 < client.read_buffer.size(); ++i) {
+  for (size_t i = client.read_offset; i + 1 < client.read_length; ++i) {
     if (client.read_buffer[i] == '\r' && client.read_buffer[i + 1] == '\n') {
       crlf_pos = i;
       break;
@@ -90,7 +88,7 @@ std::string decode_bulk_string(net::ClientObject &client) {
 
   size_t len = crlf_pos - client.read_offset;
   std::string int_len(len, '\0');
-  parser::read_from_buffer(client.read_buffer,
+  parser::read_from_buffer(client.read_span(),
                            reinterpret_cast<uint8_t *>(int_len.data()), len,
                            client.read_offset);
 
@@ -105,11 +103,11 @@ std::string decode_bulk_string(net::ClientObject &client) {
   const size_t data_len = static_cast<size_t>(length);
   std::string response(data_len, '\0');
 
-  parser::read_from_buffer(client.read_buffer,
+  parser::read_from_buffer(client.read_span(),
                            reinterpret_cast<uint8_t *>(response.data()),
                            data_len, client.read_offset);
 
-  if (client.read_offset + 1 >= client.read_buffer.size() ||
+  if (client.read_offset + 1 >= client.read_length ||
       client.read_buffer[client.read_offset] != '\r' ||
       client.read_buffer[client.read_offset + 1] != '\n') {
     throw IncompleteFrame{};
@@ -121,12 +119,12 @@ std::string decode_bulk_string(net::ClientObject &client) {
 
 DataBuffer decode_array(net::ClientObject &client) {
   client.read_offset += 1; // Skip '*'
-  if (client.read_offset >= client.read_buffer.size()) {
+  if (client.read_offset >= client.read_length) {
     throw IncompleteFrame{};
   }
 
   size_t crlf_pos = std::string::npos;
-  for (size_t i{client.read_offset}; i + 1 < client.read_buffer.size(); ++i) {
+  for (size_t i{client.read_offset}; i + 1 < client.read_length; ++i) {
     if (client.read_buffer[i] == '\r' && client.read_buffer[i + 1] == '\n') {
       crlf_pos = i;
       break;
@@ -140,7 +138,7 @@ DataBuffer decode_array(net::ClientObject &client) {
   size_t len_str_size = crlf_pos - client.read_offset;
   std::string int_len(len_str_size, '\0');
 
-  parser::read_from_buffer(client.read_buffer,
+  parser::read_from_buffer(client.read_span(),
                            reinterpret_cast<uint8_t *>(int_len.data()),
                            len_str_size, client.read_offset);
 
@@ -160,7 +158,7 @@ DataBuffer decode_array(net::ClientObject &client) {
   arr.reserve(array_len);
 
   for (size_t i{0}; i < array_len; ++i) {
-    if (client.read_offset >= client.read_buffer.size()) {
+    if (client.read_offset >= client.read_length) {
       throw IncompleteFrame{};
     }
 
